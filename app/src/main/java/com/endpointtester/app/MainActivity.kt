@@ -247,6 +247,8 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private class HttpResult(val status: Int, val body: String, val headers: String, val error: String?)
+
     inner class NativeHttpBridge {
         @JavascriptInterface
         fun request(callbackId: String, method: String, urlStr: String, headersJson: String, body: String?) {
@@ -344,8 +346,6 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-
-        private data class HttpResult(val status: Int, val body: String, val headers: String, val error: String?)
 
         private fun executeOnce(method: String, urlStr: String, headersJson: String, body: String?): HttpResult {
             var conn: HttpURLConnection? = null
