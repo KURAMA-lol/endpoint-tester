@@ -9,8 +9,8 @@ android {
         applicationId = "com.endpointtester.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 19
-        versionName = "2.2.2"
+        versionCode = 20
+        versionName = "2.2.3"
     }
     signingConfigs {
         create("release") {
@@ -19,6 +19,10 @@ android {
             keyAlias = "androiddebugkey"
             keyPassword = "android"
             storeType = "pkcs12"
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
+            enableV4Signing = true
         }
         getByName("debug") {
             storeFile = file("debug.p12")
@@ -26,6 +30,10 @@ android {
             keyAlias = "androiddebugkey"
             keyPassword = "android"
             storeType = "pkcs12"
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
+            enableV4Signing = true
         }
     }
     buildTypes {
