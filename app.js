@@ -1,6 +1,6 @@
 
 const $=id=>document.getElementById(id);
-const DEF={openai:{baseUrl:"https://api.openai.com/v1",model:"gpt-4o-mini"},gemini:{baseUrl:"https://generativelanguage.googleapis.com/v1beta",model:"gemini-2.0-flash"},keyless:{baseUrl:"http://127.0.0.1:11434/v1",model:"llama3.2"}};
+const DEF={openai:{baseUrl:"https://api.openai.com/v1",model:"gpt-4o-mini"},gemini:{baseUrl:"https://generativelanguage.googleapis.com/v1beta",model:"gemini-2.0-flash"},keyless:{baseUrl:"http://127.0.0.1:11434/v1",model:"llama3.2"},judge:{baseUrl:"https://api.beatapi.io/v1",model:"jev-1.13-free"}};
 
 const PRESETS=[
   {name:"OpenAI",type:"openai",baseUrl:"https://api.openai.com/v1",model:"gpt-4o-mini"},
@@ -10,6 +10,7 @@ const PRESETS=[
   {name:"Gemini",type:"gemini",baseUrl:"https://generativelanguage.googleapis.com/v1beta",model:"gemini-2.0-flash"},
   {name:"Grok",type:"openai",baseUrl:"https://api.x.ai/v1",model:"grok-4"},
   {name:"Kilo",type:"keyless",baseUrl:"https://api.kilo.ai/api/gateway",model:"kilo-auto/free",auth:"none"},
+  {name:"Jev",type:"judge",baseUrl:"https://api.beatapi.io/v1",model:"jev-1.13-free"},
   {name:"Ollama",type:"keyless",baseUrl:"http://127.0.0.1:11434/v1",model:"llama3.2",auth:"none"}
 ];
 
@@ -237,6 +238,49 @@ function oaPayload(p,msgs,stream){
   if(p.temperature!=null && p.temperature!=='' && !isNaN(+p.temperature)) b.temperature=+p.temperature;
   return b;
 }
+function systemoneUrl(base){
+  var u=String(base||"").trim().replace(/\/+$/,"");
+  u=u.replace(/\/chat\/completions$/i,"").replace(/\/completions$/i,"");
+  if(/\/systemone(\?|$)/i.test(u)) return u;
+  return join(u,"/systemone");
+}
+function isJudgeErr(e){return /systemone|judge model/i.test(String(e&&e.message||e||""));}
+function systemonePayload(p,text){
+  var t=String(text||"").trim();
+  if(t.charAt(0)==="{"){
+    try{var j=JSON.parse(t); if(j&&j.questions) return {model:j.model||p.model,state:(j.state!=null?j.state:""),questions:j.questions};}catch(err){}
+  }
+  var questions={intent:{type:"choice",instructions:"What is this message asking for?",criteria:{answer:"Information or an explanation",action:"Something to be done",other:"Anything else"}}};
+  if(p.systemPrompt){try{var q=JSON.parse(p.systemPrompt); if(q&&typeof q==="object") questions=q.questions||q;}catch(err){}}
+  return {model:p.model,state:t,questions:questions};
+}
+function formatSystemOne(raw){
+  var j=raw;
+  if(typeof raw==="string"){try{j=JSON.parse(raw);}catch(e){return raw;}}
+  if(!j||!j.answers) return typeof raw==="string"?raw:JSON.stringify(j,null,2);
+  var lines=[]; if(j.model) lines.push(String(j.model));
+  Object.keys(j.answers).forEach(function(name){
+    var a=j.answers[name]||{};
+    if(a.type==="choice"||a.choice){
+      var probs=a.probabilities||{};
+      var bits=Object.keys(probs).map(function(k){return k+" "+Math.round(Number(probs[k])*100)+"%";}).join(", ");
+      lines.push(name+": "+(a.choice||"?")+(bits?" ("+bits+")":""));
+    }else if(a.noul!=null){
+      var n=Number(a.noul); lines.push(name+": "+(isNaN(n)?a.noul:Math.round(n*100)+"% yes"));
+    }else if(a.score!=null||a.value!=null){ lines.push(name+": "+(a.score!=null?a.score:a.value)); }
+    else lines.push(name+": "+JSON.stringify(a));
+  });
+  return lines.join("\n");
+}
+async function callJudge(p,text){
+  var h=authHeaders(p);
+  var r=await http(systemoneUrl(p.baseUrl),{method:"POST",headers:h,body:JSON.stringify(systemonePayload(p,text))});
+  var t=r._n?r._b:await r.text();
+  var j; try{j=JSON.parse(t)}catch(e){j=t}
+  if(!r.ok) throw new Error(ferr(r.status,j));
+  return formatSystemOne(j);
+}
+
 async function callOA(p,msgs,stream){const h=authHeaders(p);const use=stream&&!hasN()&&p.stream!==false;const r=await http(chatUrl(p.baseUrl),{method:"POST",headers:h,body:JSON.stringify(oaPayload(p,msgs,use))});if(!r.ok){const t=r._n?r._b:await r.text();let j;try{j=JSON.parse(t)}catch{j=t}throw new Error(ferr(r.status,j))}return{res:r,streamed:use}}
 async function callG(p,msgs,stream){if(!p.apiKey)throw new Error("API key required");const base=p.baseUrl.replace(/\/+$/,"");const contents=[];let sys=null;for(const m of msgs){if(m.role==="system"){sys={parts:[{text:m.content}]};continue}contents.push({role:m.role==="assistant"?"model":"user",parts:[{text:m.content}]})}const use=stream&&!hasN();const ep=use?base+"/models/"+p.model+":streamGenerateContent?alt=sse&key="+encodeURIComponent(p.apiKey):base+"/models/"+p.model+":generateContent?key="+encodeURIComponent(p.apiKey);const body={contents,generationConfig:{temperature:p.temperature,maxOutputTokens:p.maxTokens}};if(sys)body.systemInstruction=sys;const r=await http(ep,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});if(!r.ok){const t=r._n?r._b:await r.text();let j;try{j=JSON.parse(t)}catch{j=t}throw new Error(ferr(r.status,j))}return{res:r,streamed:use}}
 async function body(r,type){if(r._n){const j=JSON.parse(r._b||"{}");return type==="gemini"?((j.candidates&&j.candidates[0]&&j.candidates[0].content&&j.candidates[0].content.parts&&j.candidates[0].content.parts[0]&&j.candidates[0].content.parts[0].text)||JSON.stringify(j)):((j.choices&&j.choices[0]&&j.choices[0].message&&j.choices[0].message.content)||JSON.stringify(j))}const j=await r.json();return type==="gemini"?((j.candidates&&j.candidates[0]&&j.candidates[0].content&&j.candidates[0].content.parts&&j.candidates[0].content.parts[0]&&j.candidates[0].content.parts[0].text)||JSON.stringify(j)):((j.choices&&j.choices[0]&&j.choices[0].message&&j.choices[0].message.content)||JSON.stringify(j))}
@@ -329,7 +373,9 @@ async function send(){
   const t0=Date.now();
   try{
     var full="";
-    if(p.stream!==false&&window.NativeHttp&&window.NativeHttp.stream){
+    if(p.type==="judge"){
+      full=await callJudge(p,text);
+    }else if(p.stream!==false&&window.NativeHttp&&window.NativeHttp.stream){
       try{
         full=await streamChat(p,api,function(){paint();});
         if(!full){const out=p.type==="gemini"?await callG(p,api,false):await callOA(p,api,false);full=await body(out.res,p.type)||"(empty)";}
@@ -346,6 +392,15 @@ async function send(){
     if(typeof showInspector==="function")showInspector({ok:true,status:200,latencyMs:Date.now()-t0,model:p.model,provider:p.name});
     rM();save();
   }catch(e){
+    if(p.type!=="judge"&&isJudgeErr(e)){
+      try{
+        var judged=await callJudge(p,text);
+        c.messages[c.messages.length-1].content=scrub(judged||"(empty)");
+        if(typeof showInspector==="function")showInspector({ok:true,status:200,latencyMs:Date.now()-t0,model:p.model,provider:p.name});
+        rM();save();
+        return;
+      }catch(e2){e=e2;}
+    }
     if(typeof showInspector==="function")showInspector({ok:false,status:0,latencyMs:Date.now()-t0,model:p.model,provider:p.name,error:e.message||String(e)});
     c.messages.pop();
     c.messages.push({role:"error",content:e.message||String(e)});
